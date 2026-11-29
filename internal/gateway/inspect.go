@@ -13,18 +13,19 @@ import (
 
 // Info is what policy needs from a request body.
 type Info struct {
-	Model        string
-	Stream       bool
-	MaxTokens    int64
-	MaxField     string
-	HasMax       bool
-	Estimate     int64
-	Affinity     uint64
-	WantsUsage   bool
-	Store        bool
-	PreviousID   string
-	BackgroundIn bool
-	Choices      int64
+	Model           string
+	Stream          bool
+	MaxTokens       int64
+	MaxField        string
+	HasMax          bool
+	Estimate        int64
+	ContextEstimate int64
+	Affinity        uint64
+	WantsUsage      bool
+	Store           bool
+	PreviousID      string
+	BackgroundIn    bool
+	Choices         int64
 }
 
 // maxOutput and maxChoices bound what a request may reserve, so its token and cost reservations cannot overflow.
@@ -47,6 +48,9 @@ func inspect(protocol string, b *Body, raw []byte) (Info, error) {
 	var ok bool
 	if in.Model, ok, err = b.String("model"); err != nil || !ok || in.Model == "" {
 		return in, badParam("model", "model is required")
+	}
+	if rankingProtocol(protocol) {
+		return inspectRanking(protocol, b, raw, in)
 	}
 	if in.Stream, _, err = b.Bool("stream"); err != nil {
 		return in, badParam("stream", err.Error())

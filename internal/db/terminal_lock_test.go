@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestTerminalMigrationLockWaitIsBoundedAndRetryable(t *testing.T) {
 	if err := blocker.Rollback(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := db.Migrate(ctx, pool); err != nil || len(applied) != 1 {
+	if applied, err := db.Migrate(ctx, pool); err != nil || !slices.Equal(applied, []string{"0011_terminal_usage.sql", "0012_rerank_models.sql"}) {
 		t.Fatalf("lock-timeout retry failed: %v, %v", applied, err)
 	}
 }

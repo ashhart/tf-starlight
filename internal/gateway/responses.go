@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/ashhart/tf-starlight/internal/admission"
 	"github.com/ashhart/tf-starlight/internal/db"
@@ -71,37 +72,87 @@ func (g *Gateway) remember(ctx context.Context, c *call, l *admission.Lease, out
 		out.responseID, string(p.Type), p.ID, p.ProjectID, replica, route)
 }
 
-// storedResponse serves GET and DELETE /v1/responses/{id} for the response's owner, from where it is stored.
+// storedResponse keeps lifecycle requests on the owner's original route.
 func (g *Gateway) storedResponse(w http.ResponseWriter, r *http.Request) {
-	caller, _, _, _, err := g.authenticate(r)
+	limit := 10 * time.Minute
+	if v := g.Config.RequestTimeout.Duration; v > 0 && v < limit {
+		limit = v
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), limit)
+	defer cancel()
+	r = r.WithContext(ctx)
+	rc := http.NewResponseController(w)
+	deadline, _ := ctx.Deadline()
+	_ = rc.SetReadDeadline(minTime(deadline, time.Now().Add(bodyDeadline)))
+	defer rc.SetReadDeadline(time.Time{})
+	caller, token, hint, ip, err := g.authenticate(r)
 	if err != nil {
 		g.refuse(w, httpx.OpenAI, err)
 		return
 	}
 	id := r.PathValue("id")
-	c := &call{caller: caller}
-	o, ok := g.owner(r.Context(), id)
-	if !responseID.MatchString(id) || !ok || !c.owns(o) {
-		httpx.Write(w, httpx.OpenAI, httpx.Errorf(http.StatusNotFound, "not_found", "No response found with id '"+id+"'."))
+	c := &call{caller: caller, token: token, hint: hint, ip: ip}
+	if !responseID.MatchString(id) {
+		httpx.Write(w, httpx.OpenAI, httpx.Errorf(http.StatusNotFound, "not_found", "response not found"))
 		return
 	}
+	o, ok := g.owner(ctx, id)
+	if !ok || !c.owns(o) || !g.responseScope(ctx, c, o) {
+		httpx.Write(w, httpx.OpenAI, httpx.Errorf(http.StatusNotFound, "not_found", "response not found"))
+		return
+	}
+	op := strings.TrimPrefix(r.URL.Path, "/v1/responses/"+id)
+	op = strings.TrimPrefix(op, "/")
+	path, err := providers.ResponseTarget(r.Method, id, op, r.URL.RawQuery)
+	if err != nil {
+		g.refuse(w, httpx.OpenAI, badParam("query", err.Error()))
+		return
+	}
+	raw, err := httpx.ReadBody(r, 1024)
+	if err != nil {
+		g.refuse(w, httpx.OpenAI, err)
+		return
+	}
+	if len(raw) != 0 {
+		body, err := ParseBody(raw)
+		if r.Method != http.MethodPost || err != nil || len(body.keys) != 0 {
+			g.refuse(w, httpx.OpenAI, badParam("body", "response lifecycle requests accept no body fields"))
+			return
+		}
+	}
+	_ = rc.SetReadDeadline(time.Time{})
+	watched, stopWatch := context.WithCancelCause(ctx)
+	defer stopWatch(nil)
+	stop := g.watch(watched, stopWatch, c)
+	defer stop()
 	var resp *http.Response
 	if o.replica != nil {
-		resp, err = g.fromReplica(r.Context(), *o.replica, r.Method, "/v1/responses/"+id)
+		if op == "input_items" || r.URL.RawQuery != "" {
+			g.refuse(w, httpx.OpenAI, badParam("query", "this local replica does not support input-item listing or retrieval query options"))
+			return
+		}
+		resp, err = g.fromReplica(watched, *o.replica, r.Method, "/v1"+path)
+	} else if o.route != nil {
+		resp, err = g.fromRoute(watched, *o.route, r.Method, path)
 	} else {
-		resp, err = g.fromRoute(r.Context(), *o.route, r.Method, "/responses/"+id)
+		err = providers.ErrProtocol
 	}
 	if err != nil {
 		httpx.Write(w, httpx.OpenAI, httpx.Errorf(http.StatusBadGateway, "upstream_unreachable", "the server holding this response did not answer"))
 		return
 	}
 	defer resp.Body.Close()
-	if r.Method == http.MethodDelete && resp.StatusCode < 300 {
-		_, _ = g.Pool.Exec(r.Context(), "DELETE FROM response_objects WHERE response_id = $1", id)
+	if r.Method == http.MethodDelete && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		_, _ = g.Pool.Exec(ctx, "DELETE FROM response_objects WHERE response_id = $1", id)
 	}
-	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
-	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, io.LimitReader(resp.Body, maxResponse))
+	relayStored(watched, w, resp, maxResponse, time.Minute, 30*time.Second)
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }
 
 func (g *Gateway) fromReplica(ctx context.Context, replicaID, method, path string) (*http.Response, error) {
