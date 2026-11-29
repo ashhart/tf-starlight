@@ -84,12 +84,21 @@ var (
 		"POST /v1/chat/completions":      true,
 		"POST /v1/completions":           true,
 		"POST /v1/embeddings":            true,
+		"POST /v1/rerank":                true,
+		"PUT /v1/rerank":                 true,
+		"POST /rerank":                   true,
+		"PUT /rerank":                    true,
+		"POST /v2/rerank":                true,
+		"POST /v1/score":                 true,
+		"POST /score":                    true,
 		"POST /v1/responses":             true,
 		"POST /v1/messages":              true,
 		"POST /v1/messages/count_tokens": true,
 	}
-	modelPath    = regexp.MustCompile(`^/v1/models/[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`)
-	responsePath = regexp.MustCompile(`^/v1/responses/[A-Za-z0-9_-]{1,128}$`)
+	modelPath      = regexp.MustCompile(`^/v1/models/[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$`)
+	responsePath   = regexp.MustCompile(`^/v1/responses/[A-Za-z0-9_-]{1,128}$`)
+	responseItems  = regexp.MustCompile(`^/v1/responses/[A-Za-z0-9_-]{1,128}/input_items$`)
+	responseCancel = regexp.MustCompile(`^/v1/responses/[A-Za-z0-9_-]{1,128}/cancel$`)
 )
 
 // Allowed reports whether method and path may be forwarded to Starlight.
@@ -101,6 +110,8 @@ func Allowed(method, p string) bool {
 	case forwarded[method+" "+p]:
 		return true
 	case method == http.MethodGet && modelPath.MatchString(p):
+		return true
+	case method == http.MethodGet && responseItems.MatchString(p), method == http.MethodPost && responseCancel.MatchString(p):
 		return true
 	case (method == http.MethodGet || method == http.MethodDelete) && responsePath.MatchString(p):
 		return true

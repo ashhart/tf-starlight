@@ -74,7 +74,7 @@ func (in *ModelInput) validate() error {
 		return Invalid("context window and prices cannot be negative")
 	}
 	for _, err := range []error{text("display name", in.DisplayName, 120, true), text("description", in.Description, 2000, false),
-		oneOf("kind", in.Kind, "chat", "embedding"), oneOf("route policy", in.RoutePolicy, "local_only", "local_first", "cloud_first", "cloud_only"),
+		oneOf("kind", in.Kind, "chat", "embedding", "rerank"), oneOf("route policy", in.RoutePolicy, "local_only", "local_first", "cloud_first", "cloud_only"),
 		oneOf("status", in.Status, "active", "disabled")} {
 		if err != nil {
 			return err
@@ -199,7 +199,8 @@ type RouteInput struct {
 }
 
 var knownProtocols = map[string]bool{providers.ChatCompletions: true, providers.Completions: true, providers.Embeddings: true,
-	providers.Responses: true, providers.Messages: true, providers.CountTokens: true}
+	providers.Responses: true, providers.Messages: true, providers.CountTokens: true,
+	providers.Rerank: true, providers.RerankV2: true, providers.TEIRerank: true, providers.Score: true}
 
 func (in *RouteInput) validate(kind string) error {
 	if !modelPattern.MatchString(in.UpstreamModel) {

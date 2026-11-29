@@ -73,6 +73,7 @@ var scopeRoutes = map[string]string{
 	"POST /v1/chat/completions": "inference", "POST /v1/completions": "inference", "POST /v1/responses": "inference",
 	"POST /v1/messages": "inference", "POST /v1/messages/count_tokens": "inference", "POST /v1/tokenize": "inference",
 	"POST /v1/detokenize": "inference", "POST /v1/embeddings": "inference", "GET /v1/models": "inference|read",
+	"POST /v1/rerank": "inference", "POST /v2/rerank": "inference", "POST /v1/score": "inference",
 	"GET /metrics": "read", "GET /v1/metrics": "read",
 }
 
@@ -139,7 +140,7 @@ func (e *Engine) dispatch(w http.ResponseWriter, r *http.Request, route string, 
 		writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": []map[string]any{{"id": e.opts.Name, "object": "model", "owned_by": "tensorfold"}}})
 	case route == "GET /metrics" || route == "GET /v1/metrics":
 		e.metrics(w)
-	case strings.HasPrefix(route, "POST /v1/"):
+	case strings.HasPrefix(route, "POST /v1/") || route == "POST /v2/rerank":
 		e.model(w, r, route, body)
 	case strings.HasPrefix(route, "GET /v1/responses/") || strings.HasPrefix(route, "DELETE /v1/responses/"):
 		e.storedResponse(w, r)
@@ -169,6 +170,8 @@ func (e *Engine) model(w http.ResponseWriter, r *http.Request, route string, bod
 		e.respond(w, r, req)
 	case "POST /v1/embeddings":
 		e.embeddings(w, req)
+	case "POST /v1/rerank", "POST /v2/rerank", "POST /v1/score":
+		e.ranking(w, route, req)
 	case "POST /v1/tokenize":
 		n := promptTokens(req)
 		toks := make([]int, n)

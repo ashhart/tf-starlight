@@ -61,9 +61,20 @@ func (g *Gateway) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/chat/completions", g.infer(providers.ChatCompletions, "/v1/chat/completions"))
 	mux.HandleFunc("POST /v1/completions", g.infer(providers.Completions, "/v1/completions"))
 	mux.HandleFunc("POST /v1/embeddings", g.infer(providers.Embeddings, "/v1/embeddings"))
+	for _, method := range []string{"POST", "PUT"} {
+		for _, path := range []string{"/v1/rerank", "/rerank"} {
+			mux.HandleFunc(method+" "+path, g.infer(providers.Rerank, "/v1/rerank"))
+		}
+	}
+	mux.HandleFunc("POST /v2/rerank", g.infer(providers.RerankV2, "/v2/rerank"))
+	for _, path := range []string{"/v1/score", "/score"} {
+		mux.HandleFunc("POST "+path, g.infer(providers.Score, "/v1/score"))
+	}
 	mux.HandleFunc("POST /v1/responses", g.infer(providers.Responses, "/v1/responses"))
 	mux.HandleFunc("GET /v1/responses/{id}", g.storedResponse)
 	mux.HandleFunc("DELETE /v1/responses/{id}", g.storedResponse)
+	mux.HandleFunc("GET /v1/responses/{id}/input_items", g.storedResponse)
+	mux.HandleFunc("POST /v1/responses/{id}/cancel", g.storedResponse)
 	mux.HandleFunc("POST /v1/messages", g.infer(providers.Messages, "/v1/messages"))
 	mux.HandleFunc("POST /v1/messages/count_tokens", g.infer(providers.CountTokens, "/v1/messages/count_tokens"))
 }
@@ -146,6 +157,11 @@ func (g *Gateway) prepare(r *http.Request, protocol, enginePath string) (*call, 
 	if err != nil {
 		return nil, httpx.Errorf(http.StatusBadRequest, "invalid_json", err.Error())
 	}
+	if protocol == providers.Rerank {
+		if _, texts := body.Raw("texts"); texts {
+			protocol = providers.TEIRerank
+		}
+	}
 	info, err := inspect(protocol, body, raw)
 	if err != nil {
 		return nil, err
@@ -157,7 +173,7 @@ func (g *Gateway) prepare(r *http.Request, protocol, enginePath string) (*call, 
 	if err != nil {
 		return nil, err
 	}
-	if (protocol == providers.Embeddings) != (model.Kind == "embedding") {
+	if !servesKind(protocol, model.Kind) {
 		return nil, badParam("model", "model "+info.Model+" does not serve this endpoint")
 	}
 	if err := applyMax(body, &info, grant, g.Config.DefaultMaxTokens, protocol); err != nil {
@@ -202,6 +218,14 @@ func notFound(name string) error {
 
 // applyMax enforces the grant's output cap and fills a default when the client sent none.
 func applyMax(b *Body, in *Info, grant catalog.Grant, def int, protocol string) error {
+	if rankingProtocol(protocol) {
+		if grant.MaxContext > 0 && in.ContextEstimate > int64(grant.MaxContext) {
+			e := httpx.Errorf(http.StatusBadRequest, "context_length_exceeded", "a scoring pair exceeds this project's estimated context limit")
+			e.Param = "model"
+			return e
+		}
+		return nil
+	}
 	if in.MaxField == "" {
 		return nil
 	}

@@ -24,6 +24,10 @@ const (
 	Responses       = "openai.responses"
 	Messages        = "anthropic.messages"
 	CountTokens     = "anthropic.count_tokens"
+	Rerank          = "rerank.v1"
+	RerankV2        = "rerank.v2"
+	TEIRerank       = "rerank.tei"
+	Score           = "rerank.score"
 )
 
 // DefaultProtocols lists what each provider kind speaks natively.
@@ -42,6 +46,10 @@ var paths = map[string]string{
 	Responses:       "/responses",
 	Messages:        "/v1/messages",
 	CountTokens:     "/v1/messages/count_tokens",
+	Rerank:          "/rerank",
+	RerankV2:        "/rerank",
+	TEIRerank:       "/rerank",
+	Score:           "/score",
 }
 
 // Credentials decrypts provider keys on demand and caches them briefly.
@@ -159,10 +167,14 @@ func reserved(h string) bool {
 	return false
 }
 
-// Fetch reads or deletes an object the provider stored, such as a Responses API response.
+// Fetch manages an existing Responses object on its original provider route.
 func (c *Client) Fetch(ctx context.Context, route catalog.ProviderRoute, method, path string) (*http.Response, error) {
 	if !route.Speaks(Responses) {
 		return nil, ErrProtocol
+	}
+	path, err := canonicalResponsePath(method, path)
+	if err != nil {
+		return nil, err
 	}
 	cr, err := c.Creds.get(ctx, route.ProviderID)
 	if err != nil {
@@ -172,11 +184,24 @@ func (c *Client) Fetch(ctx context.Context, route catalog.ProviderRoute, method,
 	if err != nil {
 		return nil, err
 	}
+	for k, v := range cr.headers {
+		if !reserved(k) {
+			req.Header.Set(k, v)
+		}
+	}
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	switch route.Kind {
 	case "azure_openai":
 		req.Header.Set("api-key", cr.value)
+	case "anthropic":
+		req.Header.Set("x-api-key", cr.value)
 	default:
-		req.Header.Set("Authorization", "Bearer "+cr.value)
+		if cr.value != "" {
+			req.Header.Set("Authorization", "Bearer "+cr.value)
+		}
 	}
 	return c.Egress.Client().Do(req)
 }

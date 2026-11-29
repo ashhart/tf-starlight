@@ -31,9 +31,9 @@ type refresh struct {
 
 // Request is one API call the fake received.
 type Request struct {
-	Method, Path string
-	Header       http.Header
-	Body         string
+	Method, Path, Query string
+	Header              http.Header
+	Body                string
 }
 
 // Starlight records what Connect sent and answers like Starlight does.
@@ -69,6 +69,9 @@ func New(t testing.TB) *Starlight {
 	mux.HandleFunc("GET /oauth/userinfo", f.authed(f.userinfo))
 	mux.HandleFunc("GET /v1/models", f.authed(f.models))
 	mux.HandleFunc("/v1/", f.authed(f.inference))
+	mux.HandleFunc("/v2/rerank", f.authed(f.inference))
+	mux.HandleFunc("/rerank", f.authed(f.inference))
+	mux.HandleFunc("/score", f.authed(f.inference))
 	f.Server = httptest.NewServer(mux)
 	t.Cleanup(f.Close)
 	return f
@@ -232,7 +235,7 @@ func (f *Starlight) models(w http.ResponseWriter, r *http.Request) {
 func (f *Starlight) inference(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	f.mu.Lock()
-	f.requests = append(f.requests, Request{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: string(body)})
+	f.requests = append(f.requests, Request{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: string(body)})
 	gate := f.Gate
 	f.mu.Unlock()
 	if !strings.Contains(string(body), `"stream":true`) {
