@@ -66,6 +66,10 @@ func (m *meter) body(b []byte) {
 	if m.calibrateTokens {
 		m.usage.TokenCountsReported = false
 	}
+	if rankingProtocol(m.protocol) {
+		m.rankingUsage(b)
+		return
+	}
 	switch m.protocol {
 	case providers.Messages:
 		var r struct {

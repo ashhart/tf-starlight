@@ -32,18 +32,27 @@ var EnginePaths = map[string]bool{
 	"POST /v1/messages/count_tokens": true,
 	"POST /v1/responses":             true,
 	"POST /v1/embeddings":            true,
+	"POST /v1/rerank":                true,
+	"PUT /v1/rerank":                 true,
+	"POST /rerank":                   true,
+	"PUT /rerank":                    true,
+	"POST /v2/rerank":                true,
+	"POST /v1/score":                 true,
+	"POST /score":                    true,
 	"POST /v1/tokenize":              true,
 	"POST /v1/detokenize":            true,
 }
 
 var responseIDPath = regexp.MustCompile(`^/v1/responses/[A-Za-z0-9_-]{1,128}$`)
+var responseCancelPath = regexp.MustCompile(`^/v1/responses/[A-Za-z0-9_-]{1,128}/cancel$`)
 
 // AllowedEngineRoute reports whether a node may forward method and path to its engine.
 func AllowedEngineRoute(method, path string) bool {
 	if EnginePaths[method+" "+path] {
 		return true
 	}
-	return (method == "GET" || method == "DELETE") && responseIDPath.MatchString(path)
+	return (method == "GET" || method == "DELETE") && responseIDPath.MatchString(path) ||
+		method == "POST" && responseCancelPath.MatchString(path)
 }
 
 // GPU is one accelerator as the node sees it; a UUID pins it across reboots and re-enumeration.

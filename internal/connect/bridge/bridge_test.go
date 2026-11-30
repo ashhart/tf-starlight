@@ -183,3 +183,32 @@ func TestAllowed(t *testing.T) {
 		}
 	}
 }
+
+func TestRankingAndResponseLifecycleForwarding(t *testing.T) {
+	fx := setup(t, true)
+	for _, c := range []struct{ method, path string }{
+		{"POST", "/v1/rerank"}, {"PUT", "/rerank"}, {"POST", "/v2/rerank"}, {"POST", "/v1/score"},
+		{"GET", "/v1/responses/resp_1/input_items?after=item_1&limit=2"},
+		{"GET", "/v1/responses/resp_1?stream=true&starting_after=7"}, {"POST", "/v1/responses/resp_1/cancel"},
+	} {
+		before := len(fx.starlight.Requests())
+		resp := fx.do(t, c.method, c.path, "{}", nil)
+		io.Copy(io.Discard, resp.Body)
+		reqs := fx.starlight.Requests()
+		if len(reqs) != before+1 {
+			t.Fatalf("Connect refused %s %s: %d", c.method, c.path, resp.StatusCode)
+		}
+		path := reqs[before].Path
+		if reqs[before].Query != "" {
+			path += "?" + reqs[before].Query
+		}
+		if reqs[before].Method != c.method || path != c.path {
+			t.Errorf("Connect changed lifecycle or dialect target: %s %s", reqs[before].Method, path)
+		}
+	}
+	for _, c := range [][2]string{{"GET", "/v1/responses/resp_1/cancel"}, {"DELETE", "/v1/responses/resp_1/input_items"}, {"POST", "/v1/responses/resp_1/cancel/child"}} {
+		if Allowed(c[0], c[1]) {
+			t.Errorf("widened Connect boundary: %v", c)
+		}
+	}
+}

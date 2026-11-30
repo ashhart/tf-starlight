@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -44,7 +45,7 @@ func TestTerminalMigrationPreservesAnExistingLeaseAndLegacyVoidCall(t *testing.T
 		t.Fatal(err)
 	}
 	applied, err := db.Migrate(ctx, pool)
-	if err != nil || len(applied) != 1 || applied[0] != "0011_terminal_usage.sql" {
+	if err != nil || !slices.Equal(applied, []string{"0011_terminal_usage.sql", "0012_rerank_models.sql"}) {
 		t.Fatalf("schema10 upgrade=%v: %v", applied, err)
 	}
 	r := map[string]any{"lease": lease, "tokens": 7, "micros": 0, "usage": ids.New(), "request": "upgrade",
@@ -91,7 +92,7 @@ func TestTerminalMigrationRollsBackAndCanRetry(t *testing.T) {
 	if _, err := pool.Exec(ctx, "DROP TABLE accounting_audit"); err != nil {
 		t.Fatal(err)
 	}
-	if applied, err := db.Migrate(ctx, pool); err != nil || len(applied) != 1 {
+	if applied, err := db.Migrate(ctx, pool); err != nil || !slices.Equal(applied, []string{"0011_terminal_usage.sql", "0012_rerank_models.sql"}) {
 		t.Fatalf("migration retry=%v: %v", applied, err)
 	}
 }

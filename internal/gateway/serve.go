@@ -107,7 +107,7 @@ func (g *Gateway) dispatch(ctx context.Context, c *call, l *admission.Lease) (*h
 	b := c.body
 	if l.Target.Local() {
 		_ = b.Set("model", l.Target.ServedName)
-		if c.req.Priority == levels.Batch {
+		if c.req.Priority == levels.Batch && !rankingProtocol(c.protocol) {
 			_ = b.Set("priority", "background")
 		}
 	} else {
