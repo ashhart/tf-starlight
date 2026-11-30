@@ -89,7 +89,7 @@
 <input type="hidden" name="_csrf" value="{{.CSRF}}">
 <div class="fieldgrid">
 <div><label for="display_name">Display name</label><input id="display_name" name="display_name" type="text" value="{{$m.DisplayName}}" required></div>
-<div><label for="kind">Kind</label><select id="kind" name="kind"><option{{if eq $m.Kind "chat"}} selected{{end}}>chat</option><option{{if eq $m.Kind "embedding"}} selected{{end}}>embedding</option></select></div>
+<div><label for="kind">Kind</label><select id="kind" name="kind"><option{{if eq $m.Kind "chat"}} selected{{end}}>chat</option><option{{if eq $m.Kind "embedding"}} selected{{end}}>embedding</option><option{{if eq $m.Kind "rerank"}} selected{{end}}>rerank</option></select></div>
 <div><label for="route_policy">Route policy</label><select id="route_policy" name="route_policy">{{range $p.Policies}}<option value="{{.}}"{{if eq . $m.RoutePolicy}} selected{{end}}>{{.}}</option>{{end}}</select></div>
 <div><label for="status">Status</label><select id="status" name="status"><option{{if eq $m.Status "active"}} selected{{end}}>active</option><option{{if eq $m.Status "disabled"}} selected{{end}}>disabled</option></select></div>
 <div><label for="context_window">Context window (tokens)</label><input id="context_window" name="context_window" type="text" inputmode="numeric"{{with $m.Capabilities.ContextWindow}} value="{{.}}"{{end}}></div>

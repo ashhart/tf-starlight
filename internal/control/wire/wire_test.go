@@ -51,6 +51,19 @@ func TestEngineRouteAllowlist(t *testing.T) {
 	}
 }
 
+func TestRankingAndCancelPermitsStayNarrow(t *testing.T) {
+	for _, p := range []string{"/v1/rerank", "/v2/rerank", "/v1/score", "/v1/responses/resp_1/cancel"} {
+		if !AllowedEngineRoute("POST", p) || AllowedEngineRoute("DELETE", p) || AllowedEngineRoute("POST", p+"/child") {
+			t.Errorf("permit boundary %s", p)
+		}
+	}
+	for _, p := range []string{"/v1/responses/resp_1/input_items", "/v1/responses/resp_1?stream=true", "/v1/responses/../cancel"} {
+		if AllowedEngineRoute("GET", p) || AllowedEngineRoute("POST", p) {
+			t.Errorf("unsupported native lifecycle permitted: %s", p)
+		}
+	}
+}
+
 func TestDiskSettingsNeedAnEngineThatServesThem(t *testing.T) {
 	m := Artifact{Kind: "path", Path: "/m"}
 	good := []Spec{

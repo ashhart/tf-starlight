@@ -28,6 +28,13 @@ A provider route connects a catalogue model to a provider's upstream model, with
 (lower first), prices in micro-dollars per million input, output and cached tokens, and a concurrency cap. A model can have
 several routes and local deployments together; its `route_policy` decides the order.
 
+Reranking and pair scoring use explicit route protocols: `rerank.v1`, `rerank.tei`, `rerank.v2` and `rerank.score`.
+They are not added to a provider kind's defaults. Set the catalogue model's kind to `rerank` and add only dialects the
+upstream actually implements. Rerank dialects append `/rerank`; scoring appends `/score`. The provider base URL includes
+the upstream version, for example `https://api.cohere.com/v2` for a compatible Cohere v2 route or a TEI server's root.
+Starlight does not translate response shapes between these protocols. See [api.md](api.md#rerank-and-pair-scoring) for
+pair limits and accounting when a provider supplies no token usage.
+
 ## Where a request may run
 
 For each request Starlight computes a classification:

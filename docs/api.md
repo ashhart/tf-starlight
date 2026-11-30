@@ -24,13 +24,19 @@ A credential that is missing or invalid answers `401 invalid_api_key` with `WWW-
 | `POST /v1/chat/completions` | OpenAI | Streaming and non-streaming |
 | `POST /v1/completions` | OpenAI | Raw prompts |
 | `POST /v1/embeddings` | OpenAI | Only models whose kind is `embedding` |
+| `POST` or `PUT /v1/rerank`, `/rerank` | Native rerank or TEI | Only models whose kind is `rerank`; `texts` selects TEI |
+| `POST /v2/rerank` | Cohere v2 shape | Only models whose kind is `rerank` |
+| `POST /v1/score`, `/score` | Pair scores | Only models whose kind is `rerank` |
 | `POST /v1/responses` | OpenAI Responses | Streaming and non-streaming, stored responses |
 | `GET /v1/responses/{id}`, `DELETE /v1/responses/{id}` | OpenAI Responses | Owner only |
+| `GET /v1/responses/{id}/input_items` | OpenAI Responses | Owner only, compatible external providers |
+| `POST /v1/responses/{id}/cancel` | OpenAI Responses | Owner only, original replica or provider |
 | `POST /v1/messages` | Anthropic Messages | Streaming and non-streaming |
 | `POST /v1/messages/count_tokens` | Anthropic Messages | Counted by the serving engine or provider |
 
 The `model` field may name a catalogue model or an alias. Starlight resolves a project alias first, then a global alias, then
-a model name, and requires a grant for the caller's project. Local TensorFold engines serve every protocol above; a
+a model name, and requires a grant for the caller's project. Local TensorFold engines serve endpoints appropriate to
+their model kind; provider retrieval query options and input-item listing require a compatible external provider. A
 provider route serves only the protocols listed on it (see [frontier.md](frontier.md)). Starlight never translates between
 protocols.
 
@@ -44,7 +50,40 @@ Starlight rewrites a request in four places before it leaves:
 - On a cloud route, TensorFold-only fields are dropped: `priority`, `draft`, `thinking_budget`, `grammar_budget`,
   `return_token_ids`, `chat_template_kwargs`, `guided_json`, `guided_regex`, `guided_choice`, `guided_grammar`,
   `structured_outputs`, `ignore_eos`, `min_p`, and `top_k` (kept for Anthropic routes). On a local route at batch
-  priority, Starlight sets the engine's `priority: "background"`.
+  priority, Starlight sets the engine's `priority: "background"` for generation requests. Ranking requests use gateway
+  priority without adding a generation field to the scorer's body.
+
+### Rerank and pair scoring
+
+Create a catalogue model with `kind: "rerank"` and grant it to the project. Chat and embedding models cannot be used on
+ranking endpoints, and rerank models cannot be used on generation or embedding endpoints. The same authentication,
+classification, credential guard, task restrictions, queues, rate limits, budgets and receipts apply.
+
+| Request | Response contract | Explicit provider route protocol |
+| --- | --- | --- |
+| `/v1/rerank` with `query` and `documents` | Ranked `results`, native token usage when supplied | `rerank.v1` |
+| `/v1/rerank` with `query` and `texts` | TEI array of `{index,score}` | `rerank.tei` |
+| `/v2/rerank` with `query` and string `documents` | Cohere v2 `results` and vendor metadata | `rerank.v2` |
+| `/v1/score` with `text_1` and `text_2` | Pair scores in input order | `rerank.score` |
+
+Every request includes `model`. Pair scoring accepts a string or nonempty string list on each side; equal-length lists
+pair in order, while one item broadcasts to the other list. Ranking accepts at most 1,024 documents or pairs and a positive
+integer `top_n`. Native rerank accepts strings, objects containing `text`, or lists of text parts. TEI and Cohere v2 take
+strings. The gateway forwards optional scoring fields unchanged to a route configured for that exact dialect.
+
+These endpoints do not stream or generate text. Generation fields, including `max_tokens`, `n`, `best_of` and body
+`priority`, are refused. Use `X-Starlight-Priority` for gateway scheduling. No output limit is inserted.
+
+Admission counts the query once for every scoring pair, using decoded UTF-8 bytes plus a 256-token template allowance per
+pair, and the raw request estimate if larger. This is an estimate, not the provider's tokenizer. The project context cap
+is checked against the largest estimated pair; reservations cover all pairs. A valid input can therefore be refused
+conservatively before the provider sees it.
+
+Settlement uses nonnegative integral `usage.prompt_tokens`, `usage.input_tokens` or `usage.total_tokens` when the provider
+reports a consistent token count. Output tokens must be zero. TEI arrays and Cohere `meta.billed_units.search_units` do not
+report tokens. In those cases the terminal receipt remains `observed: false` and normal unobserved-reservation accounting
+applies; document or search-unit counts are never relabelled as tokens. Pricing remains token based. Providers billed in
+search units need their own reconciliation; these routes do not implement search-unit billing.
 
 ### Stored responses
 
@@ -52,6 +91,33 @@ Starlight rewrites a request in four places before it leaves:
 project and on which replica or provider route, for seven days. `GET` and `DELETE /v1/responses/{id}` and
 `previous_response_id` work only for that principal in that project, and a continuation always runs where the response is
 stored. Anyone else gets `404`.
+
+Lifecycle requests also require the model to remain active and granted to the project and credential. A key narrowed to
+other models cannot read, list, cancel or delete an older response of the same owner. Task local-only and deployment
+revision restrictions apply. The gateway uses the recorded route ID, with that route's currently configured provider
+credential and organisation/project headers, and never reruns load-balancing for a saved response. Offline and egress
+rules continue to apply. This is a route reference, not an immutable account snapshot: an administrator who repoints the
+route or changes its provider URL/account settings changes where existing resources are fetched. Use a new route/provider
+record for a different account or service; reserve credential rotation on an existing record for the same account.
+
+For compatible external providers, `GET /v1/responses/{id}` accepts `stream=true|false`, `include_obfuscation=true|false`,
+`starting_after` (a nonnegative safe integer, only with `stream=true`) and `include` or `include[]`. Allowed includes are
+`file_search_call.results`, `web_search_call.results`, `web_search_call.action.sources`, `message.input_image.image_url`,
+`computer_call_output.output.image_url`, `code_interpreter_call.outputs`, `reasoning.encrypted_content` and
+`message.output_text.logprobs`. The gateway relays provider SSE events incrementally without changing sequence numbers.
+
+`GET /v1/responses/{id}/input_items` accepts `after`, `limit` (1 to 100), `order` (`asc` or `desc`) and the same include list.
+Unknown or repeated scalar query parameters, repeated include values, mixed `include`/`include[]`, and queries larger
+than 4,096 bytes are refused. Cancellation takes no body fields (an empty body or `{}` is accepted). DELETE takes no query.
+
+The current local TensorFold endpoint supports snapshot GET, DELETE and background cancellation. It does not support
+retrieval query options or input-item listing, so the gateway explicitly refuses those operations for a local resource.
+It does not reconstruct an event log from a snapshot.
+
+Stored-response relays have a 64 MiB response limit, 60-second idle-read bound, 30-second downstream write bound and a whole
+operation limit of the configured request timeout or ten minutes, whichever is smaller. Incomplete SSE is aborted so a
+client can detect truncation and retry with its last sequence number. Lifecycle calls do not create new inference usage.
+A failed upstream DELETE retains the ownership record; a successful one removes it.
 
 ### `GET /v1/models`
 
